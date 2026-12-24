@@ -11,7 +11,7 @@
 # =============================================================================
 
 VERSION_MAJOR := 0
-VERSION_MINOR := 33
+VERSION_MINOR := 34
 VERSION_MICRO := 0
 VERSION := $(VERSION_MAJOR).$(VERSION_MINOR).$(VERSION_MICRO)
 
