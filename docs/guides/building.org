@@ -299,6 +299,18 @@ make BUILDDIR=/tmp/gl-arm64 RAYLIB_BUILD_DIR=/tmp/raylib-arm64 \
 
 With none of them set, every command is exactly the in-tree one. Requires =rsync= for the out-of-tree case.
 
+** The correction to raylib's audio
+:PROPERTIES:
+:CUSTOM_ID: raylib-audio-correction
+:END:
+The embedded raylib is built from unchanged sources, with one exception: =raudio.o=. Its miniaudio can wait for ever when the device is closed ([[file:../api/audio.org::#closing-a-stuck-device][why]]), so =make raylib= first runs =make raylib-audio=:
+
+1. =raudio.c= and =raylib.h= are copied to =$(BUILDDIR)/raylib-audio/=, and =tools/raylib-audio-wakeup.awk= writes the corrected =external/miniaudio.h= beside them.
+2. raylib's own Makefile compiles =raudio.o= there, with the same flags as the rest.
+3. The object is put into =RAYLIB_BUILD_DIR=, where raylib's build finds it up to date and archives it.
+
+The submodule stays clean. The script's digest is part of the rebuild tag, so changing it rebuilds raylib. It fails the build when =ma_device_uninit()= is not as it expects, or already wakes its thread: after a raylib update that fixes this, remove the script, =raylib-audio= and =RAYLIB_AUDIO_FIX= (=rules.mk=). Needs =awk= (Fedora package =gawk=).
+
 ** Cross-Platform Support
 :PROPERTIES:
 :CUSTOM_ID: cross-platform-support

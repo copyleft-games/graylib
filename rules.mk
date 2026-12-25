@@ -6,6 +6,9 @@
 # This file contains common build rules and flag configurations.
 # Include this after config.mk in all Makefiles.
 
+# graylib's own directory, also when tests/ or examples/ include this file
+GRAYLIB_ROOT := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
+
 # =============================================================================
 # Dependency Resolution
 # =============================================================================
@@ -146,6 +149,16 @@ endif
 _RAYLIB_CONFIG_DIGEST := $(shell printf '%s\n' '$(RAYLIB_CONFIG_FLAGS)' '$(RAYLIB_CONFIG_INPUTS)' '$(foreach input,$(RAYLIB_CONFIG_INPUTS),$(shell sha256sum "$(input)"))' | sha256sum | sed 's/ .*//')
 RAYLIB_PLATFORM_TAG := $(RAYLIB_PLATFORM_TAG)+cfg$(_RAYLIB_CONFIG_DIGEST)
 endif
+
+# The one correction graylib makes to raylib's sources: miniaudio joins its
+# device thread on close without waking it, which never ends when the sound
+# device is stuck (tools/raylib-audio-wakeup.awk says how and why; still so
+# in miniaudio 0.11.26).  The submodule is not changed: `make raylib`
+# compiles raudio.o from a corrected copy in this directory.  The digest
+# rebuilds raylib when the correction changes.
+RAYLIB_AUDIO_FIX := $(GRAYLIB_ROOT)/tools/raylib-audio-wakeup.awk
+RAYLIB_AUDIO_DIR = $(BUILDDIR)/raylib-audio
+RAYLIB_PLATFORM_TAG := $(RAYLIB_PLATFORM_TAG)+audio$(shell sha256sum "$(RAYLIB_AUDIO_FIX)" | cut -c1-12)
 
 # =============================================================================
 # Platform-Specific System Libraries

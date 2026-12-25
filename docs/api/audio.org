@@ -89,6 +89,22 @@ if (grl_audio_backend_parse (user_setting, &backend))
 
 Tests: =tests/test-audio-backend.c= (=/audio-backend/parse=, =preference=, =none= headless; =/audio-backend/init-stress= opens and closes the device 12 times through the default order when an audio server is reachable).
 
+*** Closing a device that is stuck
+:PROPERTIES:
+:CUSTOM_ID: closing-a-stuck-device
+:END:
+=grl_audio_device_close()= returns also when the sound device makes no progress: its server hangs, its card was pulled out, or nothing reads what it plays.
+
+Until graylib 0.36.0 it could wait for ever.  =CloseAudioDevice()= calls miniaudio's =ma_device_uninit()=, which marks the device uninitialized and joins the device thread.  With ALSA that thread waits in =poll()= without a timeout for room to write, and miniaudio did not wake it, so the close took until the device next accepted data, and never returned when it did not.  miniaudio has the means, the backend's =onDeviceDataLoopWakeup()=, but only =ma_device_stop()= uses it.  That is so in 0.11.21 (raudio's copy, which graylib does not build), 0.11.25 (raylib 6.2's, which it does) and 0.11.26, the newest at the time of writing, so updating does not help.
+
+- *The correction* is one call: =ma_device_uninit()= wakes the thread after the change of state and before the join.  =tools/raylib-audio-wakeup.awk= adds it to a copy of =miniaudio.h= while raylib is built; the raylib submodule is not changed ([[file:../guides/building.org::#raylib-audio-correction][how it is built]]).
+- *Why not in =grl_audio_device_close()=*: raylib keeps its device in a static structure and offers no call to wake it, and the order matters: woken before the state changes, the thread may go back to waiting.
+- *Why not =ma_device_stop()= first*: it waits for the thread to confirm the stop.  miniaudio took that out of =ma_device_uninit()= on purpose, because it deadlocks when the backend has stopped without miniaudio noticing (a machine that slept, for one).  Waking waits for nothing.
+- The PulseAudio and WASAPI backends have the same callback and are woken too; backends without one, and those without a device thread, are closed as before.
+- With a system raylib (=RAYLIB_SHARED=1=) the correction is missing.
+
+Tests: =tests/test-audio-close.c= (=/audio-close/stalled=, =stalled-after-playing=, =unplugged=).  They load =tests/stub-alsa.c=, a stand-in for =libasound.so.2= whose device stops taking data, so they need no ALSA and no sound server and never open the machine's device.  Without the correction each of them hangs every time and fails after 20 s.
+
 *** The audio thread
 :PROPERTIES:
 :CUSTOM_ID: audio-thread

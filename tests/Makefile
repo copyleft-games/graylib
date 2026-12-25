@@ -41,6 +41,7 @@ TEST_SOURCES := \
 	test-audio-stream.c \
 	test-audio-processor.c \
 	test-audio-backend.c \
+	test-audio-close.c \
 	test-audio-queue.c \
 	test-music.c \
 	test-ui-control.c \
@@ -122,6 +123,17 @@ TEST_LDFLAGS := \
 	$(GLIB_LIBS) \
 	$(RAYLIB_LIBDIR)/libraylib.a \
 	$(PLATFORM_LIBS)
+
+# test-audio-close loads a stand-in for ALSA with a device that gets stuck.
+# Its soname makes miniaudio's dlopen ("libasound.so.2") find it.
+ifeq ($(TARGET_PLATFORM),linux)
+STUB_ALSA := $(TESTOUTDIR)/stub-alsa.so
+$(STUB_ALSA): stub-alsa.c stub-alsa.h | $(TESTOUTDIR)
+	$(CC) $(EXE_CFLAGS) $(TEST_CFLAGS) -fPIC -shared -Wl,-soname,libasound.so.2 -o $@ $< $(GLIB_LIBS)
+
+$(TESTOUTDIR)/test-audio-close$(EXE_EXT): TEST_CFLAGS += $(EXE_CFLAGS) -DSTUB_ALSA_PATH='"$(STUB_ALSA)"'
+$(TESTOUTDIR)/test-audio-close$(EXE_EXT): stub-alsa.h $(STUB_ALSA)
+endif
 
 # Default target
 all: $(TESTOUTDIR) $(TEST_PROGRAMS)
