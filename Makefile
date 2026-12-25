@@ -311,16 +311,35 @@ else
 endif
 endif
 
+# raylib's make command line, the same for the library and for raudio.o
+ifeq ($(TARGET_PLATFORM),windows)
+_RAYLIB_MAKE_FLAGS = CC=$(CC) AR=$(AR) \
+	PLATFORM=$(RAYLIB_PLATFORM) PLATFORM_OS=WINDOWS RAYLIB_LIBTYPE=STATIC $(RAYLIB_OPT_FLAGS)
+else
+_RAYLIB_MAKE_FLAGS = PLATFORM=$(RAYLIB_PLATFORM) RAYLIB_LIBTYPE=STATIC $(RAYLIB_GLFW_FLAGS) $(RAYLIB_OPT_FLAGS)
+endif
+
+# raudio.o with the correction of rules.mk (RAYLIB_AUDIO_FIX), put where
+# raylib's own make finds it up to date and adds it to the archive.  A
+# quoted #include looks beside the including file first, so raudio.c is
+# copied next to the corrected external/miniaudio.h; everything else comes
+# from raylib's directory.  The compiler flags are raylib's own Makefile's.
+.PHONY: raylib-audio
+raylib-audio:
+	$(RMDIR) $(RAYLIB_AUDIO_DIR)
+	$(MKDIR_P) $(RAYLIB_AUDIO_DIR)/external
+	cp $(RAYLIB_SRC)/raudio.c $(RAYLIB_SRC)/raylib.h $(RAYLIB_AUDIO_DIR)/
+	awk -f $(RAYLIB_AUDIO_FIX) $(RAYLIB_SRC)/external/miniaudio.h > $(RAYLIB_AUDIO_DIR)/external/miniaudio.h
+	cd $(RAYLIB_AUDIO_DIR) && $(MAKE) -f $(abspath $(RAYLIB_BUILD_DIR))/Makefile $(_RAYLIB_MAKE_FLAGS) \
+		EXTRA_INCLUDE_PATHS=-I$(abspath $(RAYLIB_BUILD_DIR)) raudio.o
+	cp $(RAYLIB_AUDIO_DIR)/raudio.o $(RAYLIB_BUILD_DIR)/raudio.o
+
 # Build raylib from source (flags, -fPIC included: RAYLIB_OPT_FLAGS in rules.mk).
 raylib:
 ifeq ($(RAYLIB_SHARED),0)
 	$(call print_status,"Building raylib...")
-ifeq ($(TARGET_PLATFORM),windows)
-	cd $(RAYLIB_BUILD_DIR) && $(MAKE) CC=$(CC) AR=$(AR) \
-		PLATFORM=$(RAYLIB_PLATFORM) PLATFORM_OS=WINDOWS RAYLIB_LIBTYPE=STATIC $(RAYLIB_OPT_FLAGS)
-else
-	cd $(RAYLIB_BUILD_DIR) && $(MAKE) PLATFORM=$(RAYLIB_PLATFORM) RAYLIB_LIBTYPE=STATIC $(RAYLIB_GLFW_FLAGS) $(RAYLIB_OPT_FLAGS)
-endif
+	$(MAKE) WINDOWS=$(WINDOWS) CROSS=$(CROSS) raylib-audio
+	cd $(RAYLIB_BUILD_DIR) && $(MAKE) $(_RAYLIB_MAKE_FLAGS)
 	@$(MKDIR_P) $(BUILDDIR)
 	@echo "$(RAYLIB_PLATFORM_TAG)" > $(RAYLIB_PLATFORM_MARKER)
 else

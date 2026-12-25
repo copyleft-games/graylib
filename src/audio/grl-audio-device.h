@@ -77,6 +77,10 @@ gboolean            grl_audio_device_init_audio         (GrlAudioDevice     *sel
  * Closes the audio device and releases all audio resources.
  * After calling this, the audio device can be reinitialized
  * with grl_audio_device_init_audio().
+ *
+ * This returns also when the sound device is stuck and takes no more
+ * data; with a system raylib (`RAYLIB_SHARED=1`) it may wait for ever
+ * then.
  */
 GRL_AVAILABLE_IN_ALL
 void                grl_audio_device_close              (GrlAudioDevice     *self);

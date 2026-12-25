@@ -121,7 +121,7 @@ Status words used below:
 |----------------------------------------------+----------------+------------------------------------------------------------------------------------------|
 | =UpdateSound()= parameter is a frame count    | Inherited      | graylib already passed frames                                                            |
 | raudio leak and crash fixes                  | Inherited      |                                                                                          |
-| miniaudio 0.11.25                            | Fixed (kept)   | its PulseAudio backend still dereferences a NULL sink info; the ALSA-first workaround stays |
+| miniaudio 0.11.25                            | Fixed (kept)   | its PulseAudio backend still dereferences a NULL sink info; the ALSA-first workaround stays; since graylib 0.36.1 closing a stuck device is corrected at build time (=tools/raylib-audio-wakeup.awk=) |
 | raymath C++ operator                         | Not applicable | C++ only                                                                                 |
 | raymath =MatrixCompose/Decompose=, quaternion fixes | Fixed (libregnum) | graylib's math types use their own code. libregnum's glTF code carried a copy of 6.0's =MatrixDecompose()=, which read the basis rows instead of columns (#6225); libregnum 0.7.2 reads columns like 6.2, so =lrg_gltf_info_get_joint_root_transform()= is right for parents with non-uniform scale |
 | GLFW 3.5.1, qoa, tinyobj, vox fixes          | Inherited      |                                                                                          |
