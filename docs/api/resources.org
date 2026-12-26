@@ -13,7 +13,7 @@ Resource packs (rres files) allow you to bundle multiple assets into a single fi
 - Easier distribution
 - Faster loading
 - Optional compression
-- Optional encryption
+- Optional encryption and compression (seen, not undone)
 
 ** GrlResourcePack
 :PROPERTIES:
@@ -231,15 +231,20 @@ if (infos != NULL)
 :PROPERTIES:
 :CUSTOM_ID: encrypted-resources
 :END:
-For encrypted resource packs:
+graylib neither decrypts nor decompresses. =grl_resource_pack_load_raw()= returns the packed bytes of such a resource, for code of your own (or rres's =rres-raylib.h=) to unpack; the chunk info says how they were packed. =grl_resource_pack_load_plain()= and the =*_new_from_resource()= loaders refuse them with =GRL_RESOURCE_PACK_ERROR_NOT_SUPPORTED=.
 
 #+begin_src C
-/* Set decryption password before loading */
-grl_resource_pack_set_cipher_password (pack, "secret123");
+guint8 *data = grl_resource_pack_load_plain (pack, resource_id, &size, &error);
 
-/* Now load encrypted resources normally */
-guint8 *data = grl_resource_pack_load_raw (pack, encrypted_id, &size, &error);
+if (g_error_matches (error, GRL_RESOURCE_PACK_ERROR, GRL_RESOURCE_PACK_ERROR_NOT_SUPPORTED))
+    g_printerr ("%s\n", error->message);
 #+end_src
+
+** Packs From Elsewhere
+:PROPERTIES:
+:CUSTOM_ID: packs-from-elsewhere
+:END:
+A pack states its own sizes, and its checksums are in the same file, so neither proves that it is sound. graylib checks every size before the rres library goes by it: a central directory that does not hold together makes =grl_resource_pack_new()= fail, and a resource whose sizes do not fit in it makes loading it fail, both with =GRL_RESOURCE_PACK_ERROR_CORRUPTED_DATA=. An offset that leads to no central directory is a pack without names.
 
 ** Data Integrity
 :PROPERTIES:
@@ -444,8 +449,9 @@ main (int argc, char *argv[])
 | =grl_resource_pack_get_chunk_info()=        | Get chunk metadata        |
 | =grl_resource_pack_get_all_chunk_info()=    | Get all chunk metadata    |
 | =grl_resource_pack_load_raw()=              | Load raw data by ID       |
+| =grl_resource_pack_load_plain()=            | Load data that is not packed |
 | =grl_resource_pack_load_raw_by_name()=      | Load raw data by filename |
-| =grl_resource_pack_set_cipher_password()=   | Set decryption password   |
+| =grl_resource_pack_set_cipher_password()=   | Password for rres's own unpacking |
 | =grl_resource_pack_compute_crc32()=         | Compute data checksum     |
 
 *** GrlResourceChunkInfo

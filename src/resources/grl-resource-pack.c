@@ -212,6 +212,338 @@ read_rres_header (const gchar  *filename,
 }
 
 /*
+ * What rres.h trusts
+ *
+ * rres.h copies by the sizes that the file states and checks none of them:
+ * a directory entry's name goes into a 1024-byte field whatever its length,
+ * the properties are read as many as the chunk says there are, and the CRC
+ * proves nothing because it is in the same file.  So nothing is handed to
+ * it here before the functions below have read the same chunk and found that
+ * every size fits in what holds it.
+ */
+
+/* the size of an open file, leaving its position at the start; 0 if unknown */
+static guint64
+get_file_size (FILE *file)
+{
+    long size;
+
+    if (fseek (file, 0, SEEK_END) != 0)
+        return 0;
+    size = ftell (file);
+    if (size < 0 || fseek (file, 0, SEEK_SET) != 0)
+        return 0;
+
+    return (guint64)size;
+}
+
+/*
+ * Reads the chunk header at the file's position and checks that its data is
+ * in the file.  %FALSE, with @error, if either is cut short.  rres.h counts
+ * sizes in int, so a larger one is refused too.
+ */
+static gboolean
+read_chunk_info (FILE                   *file,
+                 guint64                 file_size,
+                 rresResourceChunkInfo  *info,
+                 GError                **error)
+{
+    long pos;
+
+    if (fread (info, sizeof (*info), 1, file) != 1)
+    {
+        g_set_error (error,
+                     GRL_RESOURCE_PACK_ERROR,
+                     GRL_RESOURCE_PACK_ERROR_CORRUPTED_DATA,
+                     "The file ends inside a resource header");
+        return FALSE;
+    }
+
+    pos = ftell (file);
+    if (pos < 0 || (guint64)pos > file_size ||
+        info->packedSize > file_size - (guint64)pos ||
+        info->packedSize > G_MAXINT32)
+    {
+        g_set_error (error,
+                     GRL_RESOURCE_PACK_ERROR,
+                     GRL_RESOURCE_PACK_ERROR_CORRUPTED_DATA,
+                     "Resource 0x%08x is larger than the file", info->id);
+        return FALSE;
+    }
+
+    return TRUE;
+}
+
+/*
+ * Whether the properties and data of an uncompressed, unencrypted chunk are
+ * inside it.  @prop_count is the first number of its data.
+ */
+static gboolean
+check_plain_sizes (const rresResourceChunkInfo  *info,
+                   guint32                       prop_count,
+                   GError                      **error)
+{
+    guint64 head;
+
+    head = sizeof (guint32) + (guint64)prop_count * sizeof (guint32);
+    if (info->baseSize > info->packedSize || head > info->baseSize)
+    {
+        g_set_error (error,
+                     GRL_RESOURCE_PACK_ERROR,
+                     GRL_RESOURCE_PACK_ERROR_CORRUPTED_DATA,
+                     "Resource 0x%08x states sizes that do not fit in it",
+                     info->id);
+        return FALSE;
+    }
+
+    return TRUE;
+}
+
+/*
+ * Checks the chunk that rresLoadResourceChunk() would load for
+ * @resource_id: the first one with that id, going through the chunks in the
+ * same way.
+ */
+static gboolean
+check_chunk (const gchar  *filename,
+             guint32       resource_id,
+             GError      **error)
+{
+    FILE *file;
+    rresFileHeader header;
+    guint64 file_size;
+    gboolean result;
+    guint i;
+
+    file = fopen (filename, "rb");
+    if (file == NULL)
+    {
+        g_set_error (error,
+                     GRL_RESOURCE_PACK_ERROR,
+                     GRL_RESOURCE_PACK_ERROR_FILE_NOT_FOUND,
+                     "Could not open file: %s", filename);
+        return FALSE;
+    }
+
+    result = FALSE;
+    file_size = get_file_size (file);
+    if (fread (&header, sizeof (header), 1, file) != 1)
+    {
+        g_set_error (error,
+                     GRL_RESOURCE_PACK_ERROR,
+                     GRL_RESOURCE_PACK_ERROR_INVALID_FORMAT,
+                     "Could not read file header");
+        goto out;
+    }
+
+    for (i = 0; i < header.chunkCount; i++)
+    {
+        rresResourceChunkInfo info;
+        guint32 prop_count;
+
+        if (!read_chunk_info (file, file_size, &info, error))
+            goto out;
+
+        if (info.id != resource_id)
+        {
+            if (fseek (file, (long)info.packedSize, SEEK_CUR) != 0)
+                break;
+            continue;
+        }
+
+        /* packed data is only copied, by the size that was checked */
+        if (info.compType != RRES_COMP_NONE ||
+            info.cipherType != RRES_CIPHER_NONE)
+        {
+            result = TRUE;
+            goto out;
+        }
+
+        prop_count = 0;
+        if (info.packedSize < sizeof (prop_count) ||
+            fread (&prop_count, sizeof (prop_count), 1, file) != 1)
+        {
+            g_set_error (error,
+                         GRL_RESOURCE_PACK_ERROR,
+                         GRL_RESOURCE_PACK_ERROR_CORRUPTED_DATA,
+                         "Resource 0x%08x has no data", resource_id);
+            goto out;
+        }
+
+        result = check_plain_sizes (&info, prop_count, error);
+        goto out;
+    }
+
+    g_set_error (error,
+                 GRL_RESOURCE_PACK_ERROR,
+                 GRL_RESOURCE_PACK_ERROR_RESOURCE_NOT_FOUND,
+                 "Resource not found: 0x%08x", resource_id);
+
+out:
+    fclose (file);
+    return result;
+}
+
+/*
+ * Checks the entries of a central directory, @size bytes at @entries: each
+ * is four numbers, the last the length of the name that follows, and the
+ * name has to fit in rresDirEntry with its terminator.
+ */
+static gboolean
+check_directory_entries (const guint8  *entries,
+                         gsize          size,
+                         guint32        count,
+                         GError       **error)
+{
+    guint32 i;
+
+    for (i = 0; i < count; i++)
+    {
+        guint32 name_size;
+
+        if (size < 4 * sizeof (guint32))
+            break;
+        memcpy (&name_size, entries + 3 * sizeof (guint32), sizeof (name_size));
+        entries += 4 * sizeof (guint32);
+        size -= 4 * sizeof (guint32);
+
+        if (name_size > size || name_size > RRES_MAX_FILENAME_SIZE)
+            break;
+        /* a shorter name is followed by the zeros of the entry it goes to */
+        if (name_size == RRES_MAX_FILENAME_SIZE &&
+            memchr (entries, '\0', name_size) == NULL)
+            break;
+        entries += name_size;
+        size -= name_size;
+    }
+
+    if (i < count)
+    {
+        g_set_error (error,
+                     GRL_RESOURCE_PACK_ERROR,
+                     GRL_RESOURCE_PACK_ERROR_CORRUPTED_DATA,
+                     "Entry %u of the central directory does not fit in it", i);
+        return FALSE;
+    }
+
+    return TRUE;
+}
+
+/*
+ * Checks the central directory before rresLoadCentralDirectory() reads it.
+ *
+ * *@present is whether there is one: an offset that leads to no directory
+ * chunk is a pack without names, as it is to rres.h.  One that is there and
+ * does not hold together is an error.
+ */
+static gboolean
+check_central_directory (const gchar  *filename,
+                         guint32       cd_offset,
+                         gboolean     *present,
+                         GError      **error)
+{
+    FILE *file;
+    rresResourceChunkInfo info;
+    guint8 *data;
+    guint64 file_size;
+    guint64 offset;
+    guint32 numbers[2];
+    gboolean result;
+
+    *present = FALSE;
+
+    file = fopen (filename, "rb");
+    if (file == NULL)
+    {
+        g_set_error (error,
+                     GRL_RESOURCE_PACK_ERROR,
+                     GRL_RESOURCE_PACK_ERROR_FILE_NOT_FOUND,
+                     "Could not open file: %s", filename);
+        return FALSE;
+    }
+
+    result = FALSE;
+    data = NULL;
+
+    /* the offset counts from the end of the file header */
+    file_size = get_file_size (file);
+    offset = sizeof (rresFileHeader) + (guint64)cd_offset;
+    if (offset > G_MAXINT32 || offset + sizeof (info) > file_size ||
+        fseek (file, (long)offset, SEEK_SET) != 0 ||
+        fread (&info, sizeof (info), 1, file) != 1 ||
+        memcmp (info.type, "CDIR", 4) != 0)
+    {
+        result = TRUE;
+        goto out;
+    }
+
+    if (fseek (file, (long)offset, SEEK_SET) != 0 ||
+        !read_chunk_info (file, file_size, &info, error))
+        goto out;
+
+    /* one property, the number of entries, then the entries */
+    if (info.compType != RRES_COMP_NONE ||
+        info.cipherType != RRES_CIPHER_NONE ||
+        info.packedSize < sizeof (numbers))
+    {
+        g_set_error (error,
+                     GRL_RESOURCE_PACK_ERROR,
+                     GRL_RESOURCE_PACK_ERROR_CORRUPTED_DATA,
+                     "The central directory is packed or empty");
+        goto out;
+    }
+
+    data = g_try_malloc (info.packedSize);
+    if (data == NULL || fread (data, info.packedSize, 1, file) != 1)
+    {
+        g_set_error (error,
+                     GRL_RESOURCE_PACK_ERROR,
+                     GRL_RESOURCE_PACK_ERROR_CORRUPTED_DATA,
+                     "Could not read the central directory");
+        goto out;
+    }
+
+    /* with a wrong CRC rres.h loads nothing and then reads its count */
+    if (rresComputeCRC32 (data, (int)info.packedSize) != info.crc32)
+    {
+        g_set_error (error,
+                     GRL_RESOURCE_PACK_ERROR,
+                     GRL_RESOURCE_PACK_ERROR_CORRUPTED_DATA,
+                     "The central directory's checksum does not match");
+        goto out;
+    }
+
+    memcpy (numbers, data, sizeof (numbers));
+    if (!check_plain_sizes (&info, numbers[0], error))
+        goto out;
+    if (numbers[0] == 0)
+    {
+        g_set_error (error,
+                     GRL_RESOURCE_PACK_ERROR,
+                     GRL_RESOURCE_PACK_ERROR_CORRUPTED_DATA,
+                     "The central directory does not state its entries");
+        goto out;
+    }
+
+    {
+        gsize head;
+
+        head = sizeof (guint32) + (gsize)numbers[0] * sizeof (guint32);
+        if (!check_directory_entries (data + head, info.baseSize - head,
+                                      numbers[1], error))
+            goto out;
+    }
+
+    *present = TRUE;
+    result = TRUE;
+
+out:
+    g_free (data);
+    fclose (file);
+    return result;
+}
+
+/*
  * grl_resource_pack_new:
  * @filename: (type filename): Path to the rres file
  * @error: (nullable): Return location for error
@@ -245,8 +577,19 @@ grl_resource_pack_new (const gchar  *filename,
     /* Try to load central directory if available */
     if (cd_offset > 0)
     {
-        self->central_dir = rresLoadCentralDirectory (filename);
-        self->has_central_dir = (self->central_dir.count > 0);
+        gboolean present;
+
+        if (!check_central_directory (filename, cd_offset, &present, error))
+        {
+            g_object_unref (self);
+            return NULL;
+        }
+
+        if (present)
+        {
+            self->central_dir = rresLoadCentralDirectory (filename);
+            self->has_central_dir = (self->central_dir.count > 0);
+        }
     }
 
     return self;
@@ -529,6 +872,12 @@ grl_resource_pack_load_raw (GrlResourcePack *self,
     g_return_val_if_fail (GRL_IS_RESOURCE_PACK (self), NULL);
     g_return_val_if_fail (size != NULL, NULL);
 
+    *size = 0;
+
+    /* Every size in the chunk is checked before rres.h goes by it */
+    if (!check_chunk (self->filename, resource_id, error))
+        return NULL;
+
     /* Set password if available */
     if (self->password != NULL)
         rresSetCipherPassword (self->password);
@@ -573,12 +922,61 @@ grl_resource_pack_load_raw (GrlResourcePack *self,
         data_size = chunk.info.packedSize;
     }
 
-    data = g_memdup2 (chunk.data.raw, data_size);
+    /* one byte more, so that an empty resource is not NULL without an error */
+    data = g_malloc (data_size + 1);
+    memcpy (data, chunk.data.raw, data_size);
+    data[data_size] = 0;
     *size = data_size;
 
     rresUnloadResourceChunk (chunk);
 
     return data;
+}
+
+/*
+ * grl_resource_pack_load_plain:
+ * @self: A #GrlResourcePack
+ * @resource_id: The resource ID
+ * @size: (out): Return location for data size
+ * @error: (nullable): Return location for error
+ *
+ * Loads the data of a resource that is neither compressed nor encrypted.
+ * Neither is undone here, so for one that is this fails with
+ * %GRL_RESOURCE_PACK_ERROR_NOT_SUPPORTED instead of returning bytes that
+ * look like the resource and are not.
+ *
+ * Returns: (transfer full) (array length=size) (nullable): The data bytes
+ */
+guint8 *
+grl_resource_pack_load_plain (GrlResourcePack *self,
+                              guint32          resource_id,
+                              gsize           *size,
+                              GError         **error)
+{
+    rresResourceChunkInfo info;
+
+    g_return_val_if_fail (GRL_IS_RESOURCE_PACK (self), NULL);
+    g_return_val_if_fail (size != NULL, NULL);
+    g_return_val_if_fail (error == NULL || *error == NULL, NULL);
+
+    *size = 0;
+
+    /* one that is not found is reported by the load below */
+    info = rresLoadResourceChunkInfo (self->filename, resource_id);
+    if (info.id == resource_id &&
+        (info.compType != RRES_COMP_NONE || info.cipherType != RRES_CIPHER_NONE))
+    {
+        g_set_error (error,
+                     GRL_RESOURCE_PACK_ERROR,
+                     GRL_RESOURCE_PACK_ERROR_NOT_SUPPORTED,
+                     "Resource 0x%08x is %s, which is not supported",
+                     resource_id,
+                     info.cipherType != RRES_CIPHER_NONE ? "encrypted"
+                                                         : "compressed");
+        return NULL;
+    }
+
+    return grl_resource_pack_load_raw (self, resource_id, size, error);
 }
 
 /*
@@ -634,8 +1032,9 @@ grl_resource_pack_load_raw_by_name (GrlResourcePack *self,
  * @self: A #GrlResourcePack
  * @password: (nullable): The password for encrypted resources
  *
- * Sets the password for decrypting encrypted resources.
- * The password is stored internally and used for subsequent load operations.
+ * Sets the password that rres code decrypting this pack's data uses.
+ * Nothing in graylib decrypts: grl_resource_pack_load_raw() returns the
+ * encrypted bytes with or without it.
  */
 void
 grl_resource_pack_set_cipher_password (GrlResourcePack *self,

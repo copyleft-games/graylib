@@ -6,12 +6,13 @@
  *
  * Unit tests for GrlResourceChunkInfo and GrlResourcePack.
  *
- * Note: Tests that require file I/O are skipped (no test assets).
- * These tests focus on the GrlResourceChunkInfo GBoxed type and
- * enum registrations. GrlResourcePack tests require rres files.
+ * The packs that the GrlResourcePack tests open are written here, byte by
+ * byte, since most of them are packs that no packer would write.
  */
 
 #include <glib.h>
+#include <glib/gstdio.h>
+#include <unistd.h>
 #include <string.h>
 #include "src/resources/grl-resource-pack.h"
 #include "src/resources/grl-resource-chunk-info.h"
@@ -357,6 +358,373 @@ test_resource_pack_compute_crc32_different_data (void)
 }
 
 /*
+ * =============================================================================
+ * Opening packs, sound and crafted
+ * =============================================================================
+ */
+
+static void
+put_u32 (GByteArray *bytes,
+         guint32     value)
+{
+    g_byte_array_append (bytes, (const guint8 *)&value, sizeof (value));
+}
+
+static void
+put_u16 (GByteArray *bytes,
+         guint16     value)
+{
+    g_byte_array_append (bytes, (const guint8 *)&value, sizeof (value));
+}
+
+/*
+ * One chunk: its header, then @payload.  The CRC is right, as an attacker
+ * would make it; the packed size is what the payload has plus @packed_extra.
+ */
+static void
+put_chunk (GByteArray  *file,
+           const gchar *type,
+           guint32      id,
+           guint8       comp,
+           guint8       cipher,
+           guint32      base_size,
+           gint         packed_extra,
+           GByteArray  *payload)
+{
+    guint8 algorithms[2];
+
+    algorithms[0] = comp;
+    algorithms[1] = cipher;
+    g_byte_array_append (file, (const guint8 *)type, 4);
+    put_u32 (file, id);
+    g_byte_array_append (file, algorithms, 2);
+    put_u16 (file, 0);
+    put_u32 (file, payload->len + packed_extra);
+    put_u32 (file, base_size);
+    put_u32 (file, 0);
+    put_u32 (file, 0);
+    put_u32 (file, grl_resource_pack_compute_crc32 (payload->data, payload->len));
+    g_byte_array_append (file, payload->data, payload->len);
+}
+
+static GByteArray *
+begin_pack (guint16 chunk_count,
+            guint32 cd_offset)
+{
+    GByteArray *file;
+
+    file = g_byte_array_new ();
+    g_byte_array_append (file, (const guint8 *)"rres", 4);
+    put_u16 (file, 100);
+    put_u16 (file, chunk_count);
+    put_u32 (file, cd_offset);
+    put_u32 (file, 0);
+
+    return file;
+}
+
+/* writes @file (consumed) to a temporary file and opens it as a pack */
+static GrlResourcePack *
+open_pack (GByteArray  *file,
+           GError     **error)
+{
+    GrlResourcePack *pack;
+    GError *write_error = NULL;
+    gchar *path;
+    gint fd;
+
+    fd = g_file_open_tmp ("grl-pack-XXXXXX.rres", &path, &write_error);
+    g_assert_no_error (write_error);
+    close (fd);
+    g_file_set_contents (path, (const gchar *)file->data, file->len, &write_error);
+    g_assert_no_error (write_error);
+    g_byte_array_unref (file);
+
+    pack = grl_resource_pack_new (path, error);
+
+    /* a pack that opened reads its file again: it is removed at the end */
+    if (pack != NULL)
+        g_object_set_data_full (G_OBJECT (pack), "path", path, g_free);
+    else
+    {
+        g_unlink (path);
+        g_free (path);
+    }
+
+    return pack;
+}
+
+static void
+close_pack (GrlResourcePack *pack)
+{
+    g_unlink (g_object_get_data (G_OBJECT (pack), "path"));
+    g_object_unref (pack);
+}
+
+/* a data chunk's payload: no properties, then @text */
+static GByteArray *
+text_payload (guint32      prop_count,
+              const gchar *text)
+{
+    GByteArray *payload;
+
+    payload = g_byte_array_new ();
+    put_u32 (payload, prop_count);
+    g_byte_array_append (payload, (const guint8 *)text, strlen (text));
+
+    return payload;
+}
+
+/* a directory of one entry whose name is stated to be @name_size bytes */
+static GByteArray *
+directory_payload (guint32 count,
+                   guint32 id,
+                   guint32 name_size,
+                   guint32 name_bytes)
+{
+    GByteArray *payload;
+    guint32 i;
+
+    payload = g_byte_array_new ();
+    put_u32 (payload, 1);
+    put_u32 (payload, count);
+    put_u32 (payload, id);
+    put_u32 (payload, 0);
+    put_u32 (payload, 0);
+    put_u32 (payload, name_size);
+    for (i = 0; i < name_bytes; i++)
+        g_byte_array_append (payload, (const guint8 *)"a", 1);
+
+    return payload;
+}
+
+static void
+test_resource_pack_open_and_load (void)
+{
+    g_autoptr(GByteArray) first = text_payload (0, "hello");
+    g_autoptr(GByteArray) empty = text_payload (0, "");
+    g_autoptr(GByteArray) directory = directory_payload (1, 7, 4, 3);
+    g_autoptr(GError) error = NULL;
+    g_autofree guint8 *data = NULL;
+    g_autofree guint8 *nothing = NULL;
+    g_autofree gchar *name = NULL;
+    GByteArray *file;
+    GrlResourcePack *pack;
+    gsize size;
+
+    /* the terminator of the name */
+    g_byte_array_append (directory, (const guint8 *)"", 1);
+
+    /* two chunks of 32 + 9 and 32 + 4 bytes, then the directory */
+    file = begin_pack (2, 77);
+    put_chunk (file, "RAWD", 7, 0, 0, first->len, 0, first);
+    put_chunk (file, "RAWD", 8, 0, 0, empty->len, 0, empty);
+    put_chunk (file, "CDIR", 1, 0, 0, directory->len, 0, directory);
+
+    pack = open_pack (file, &error);
+    g_assert_no_error (error);
+    g_assert_nonnull (pack);
+    g_assert_true (grl_resource_pack_has_central_directory (pack));
+    g_assert_cmpuint (grl_resource_pack_get_entry_count (pack), ==, 1);
+    name = grl_resource_pack_get_entry_filename (pack, 0);
+    g_assert_cmpstr (name, ==, "aaa");
+
+    data = grl_resource_pack_load_raw_by_name (pack, "aaa", &size, &error);
+    g_assert_no_error (error);
+    g_assert_cmpmem (data, size, "hello", 5);
+
+    /* an empty resource is one, not a failure without an error */
+    nothing = grl_resource_pack_load_plain (pack, 8, &size, &error);
+    g_assert_no_error (error);
+    g_assert_nonnull (nothing);
+    g_assert_cmpuint (size, ==, 0);
+
+    g_assert_null (grl_resource_pack_load_raw (pack, 99, &size, &error));
+    g_assert_error (error, GRL_RESOURCE_PACK_ERROR,
+                    GRL_RESOURCE_PACK_ERROR_RESOURCE_NOT_FOUND);
+
+    close_pack (pack);
+}
+
+/*
+ * A directory that says more than it holds is refused before rres.h reads
+ * it: every one of these made it write or read outside its memory.
+ */
+static void
+test_resource_pack_crafted_directory (void)
+{
+    static const struct
+    {
+        guint32 count;
+        guint32 name_size;
+        guint32 name_bytes;
+        guint32 prop_count;
+        gint    base_extra;
+        gint    packed_extra;
+        guint8  comp;
+        guint32 crc_xor;
+    } cases[] = {
+        { 1, 100000, 100000, 1, 0, 0, 0, 0 },     /* a name longer than its field */
+        { 1, 1024, 1024, 1, 0, 0, 0, 0 },         /* one without a terminator */
+        { 1, 64, 3, 1, 0, 0, 0, 0 },              /* one longer than the data */
+        { 1, G_MAXUINT32, 3, 1, 0, 0, 0, 0 },
+        { 5000, 3, 3, 1, 0, 0, 0, 0 },            /* more entries than there are */
+        { 1, 3, 3, 1000, 0, 0, 0, 0 },            /* more properties than data */
+        { 1, 3, 3, 0x40000000, 0, 0, 0, 0 },      /* whose size overflows */
+        { 1, 3, 3, 0, 0, 0, 0, 0 },               /* no number of entries */
+        { 1, 3, 3, 1, 4096, 0, 0, 0 },            /* larger unpacked than packed */
+        { 1, 3, 3, 1, -20, 0, 0, 0 },             /* base size without the entry */
+        { 1, 3, 3, 1, 0, 4096, 0, 0 },            /* larger than the file */
+        { 1, 3, 3, 1, 0, 0, 1, 0 },               /* compressed */
+        { 1, 3, 3, 1, 0, 0, 0, 1 }                /* the wrong CRC */
+    };
+    guint i;
+
+    for (i = 0; i < G_N_ELEMENTS (cases); i++)
+    {
+        g_autoptr(GByteArray) payload = NULL;
+        g_autoptr(GError) error = NULL;
+        GByteArray *file;
+        GrlResourcePack *pack;
+
+        payload = directory_payload (cases[i].count, 7, cases[i].name_size,
+                                     cases[i].name_bytes);
+        memcpy (payload->data, &cases[i].prop_count, 4);
+
+        /* directly after the file header: one chunk before it, of no size */
+        file = begin_pack (0, 4);
+        put_u32 (file, 0);
+        put_chunk (file, "CDIR", 1, cases[i].comp, 0,
+                   payload->len + cases[i].base_extra,
+                   cases[i].packed_extra, payload);
+        file->data[16 + 4 + 28] ^= (guint8)cases[i].crc_xor;
+
+        g_test_message ("case %u", i);
+        pack = open_pack (file, &error);
+        g_assert_null (pack);
+        g_assert_error (error, GRL_RESOURCE_PACK_ERROR,
+                        GRL_RESOURCE_PACK_ERROR_CORRUPTED_DATA);
+    }
+}
+
+/* an offset that leads to no directory is a pack without names */
+static void
+test_resource_pack_no_directory (void)
+{
+    static const guint32 offsets[] = { 4, 4000, G_MAXUINT32 };
+    guint i;
+
+    for (i = 0; i < G_N_ELEMENTS (offsets); i++)
+    {
+        g_autoptr(GByteArray) payload = text_payload (0, "hello");
+        g_autoptr(GError) error = NULL;
+        g_autofree guint8 *data = NULL;
+        GByteArray *file;
+        GrlResourcePack *pack;
+        gsize size;
+
+        file = begin_pack (1, offsets[i]);
+        put_chunk (file, "RAWD", 7, 0, 0, payload->len, 0, payload);
+        pack = open_pack (file, &error);
+        g_assert_no_error (error);
+        g_assert_nonnull (pack);
+        g_assert_false (grl_resource_pack_has_central_directory (pack));
+
+        data = grl_resource_pack_load_raw (pack, 7, &size, &error);
+        g_assert_no_error (error);
+        g_assert_cmpmem (data, size, "hello", 5);
+        close_pack (pack);
+    }
+}
+
+/* a chunk whose sizes do not fit in it is refused, by its own error */
+static void
+test_resource_pack_crafted_chunk (void)
+{
+    static const struct
+    {
+        guint32 prop_count;
+        gint    base_extra;
+        gint    packed_extra;
+    } cases[] = {
+        { 1000, 0, 0 },            /* more properties than data */
+        { 0x40000000, 0, 0 },      /* whose size overflows */
+        { 0, 4096, 0 },            /* more data than was packed */
+        { 0, -8, 0 },              /* a base size smaller than the header */
+        { 0, 0, 4096 }             /* more than the file has */
+    };
+    g_autoptr(GByteArray) short_payload = g_byte_array_new ();
+    g_autoptr(GError) error = NULL;
+    GByteArray *file;
+    GrlResourcePack *pack;
+    gsize size;
+    guint i;
+
+    for (i = 0; i < G_N_ELEMENTS (cases); i++)
+    {
+        g_autoptr(GByteArray) payload = text_payload (cases[i].prop_count, "hello");
+
+        file = begin_pack (1, 0);
+        put_chunk (file, "RAWD", 7, 0, 0, payload->len + cases[i].base_extra,
+                   cases[i].packed_extra, payload);
+        pack = open_pack (file, &error);
+        g_assert_no_error (error);
+        g_assert_nonnull (pack);
+
+        g_test_message ("case %u", i);
+        g_assert_null (grl_resource_pack_load_raw (pack, 7, &size, &error));
+        g_assert_error (error, GRL_RESOURCE_PACK_ERROR,
+                        GRL_RESOURCE_PACK_ERROR_CORRUPTED_DATA);
+        g_assert_cmpuint (size, ==, 0);
+        g_clear_error (&error);
+        close_pack (pack);
+    }
+
+    /* two bytes, where the number of properties needs four */
+    g_byte_array_append (short_payload, (const guint8 *)"ab", 2);
+    file = begin_pack (1, 0);
+    put_chunk (file, "RAWD", 7, 0, 0, 2, 0, short_payload);
+    pack = open_pack (file, &error);
+    g_assert_no_error (error);
+    g_assert_null (grl_resource_pack_load_raw (pack, 7, &size, &error));
+    g_assert_error (error, GRL_RESOURCE_PACK_ERROR,
+                    GRL_RESOURCE_PACK_ERROR_CORRUPTED_DATA);
+    close_pack (pack);
+}
+
+/* packed data is given out as such, and refused where it would be decoded */
+static void
+test_resource_pack_packed_chunk (void)
+{
+    g_autoptr(GByteArray) payload = text_payload (0x40000000, "packed");
+    g_autoptr(GError) error = NULL;
+    g_autofree guint8 *data = NULL;
+    GByteArray *file;
+    GrlResourcePack *pack;
+    gsize size;
+
+    file = begin_pack (2, 0);
+    put_chunk (file, "RAWD", 7, 1, 0, 50000, 0, payload);
+    put_chunk (file, "RAWD", 8, 0, 1, 50000, 0, payload);
+    pack = open_pack (file, &error);
+    g_assert_no_error (error);
+
+    data = grl_resource_pack_load_raw (pack, 7, &size, &error);
+    g_assert_no_error (error);
+    g_assert_cmpmem (data, size, payload->data, payload->len);
+
+    g_assert_null (grl_resource_pack_load_plain (pack, 7, &size, &error));
+    g_assert_error (error, GRL_RESOURCE_PACK_ERROR,
+                    GRL_RESOURCE_PACK_ERROR_NOT_SUPPORTED);
+    g_clear_error (&error);
+    g_assert_null (grl_resource_pack_load_plain (pack, 8, &size, &error));
+    g_assert_error (error, GRL_RESOURCE_PACK_ERROR,
+                    GRL_RESOURCE_PACK_ERROR_NOT_SUPPORTED);
+
+    close_pack (pack);
+}
+
+/*
  * Test registration
  */
 
@@ -400,6 +768,13 @@ main (int   argc,
     g_test_add_func ("/resource-pack/compute-crc32", test_resource_pack_compute_crc32);
     g_test_add_func ("/resource-pack/compute-crc32-same-data", test_resource_pack_compute_crc32_same_data);
     g_test_add_func ("/resource-pack/compute-crc32-different-data", test_resource_pack_compute_crc32_different_data);
+
+    /* Packs */
+    g_test_add_func ("/resource-pack/open-and-load", test_resource_pack_open_and_load);
+    g_test_add_func ("/resource-pack/crafted-directory", test_resource_pack_crafted_directory);
+    g_test_add_func ("/resource-pack/no-directory", test_resource_pack_no_directory);
+    g_test_add_func ("/resource-pack/crafted-chunk", test_resource_pack_crafted_chunk);
+    g_test_add_func ("/resource-pack/packed-chunk", test_resource_pack_packed_chunk);
 
     return g_test_run ();
 }
