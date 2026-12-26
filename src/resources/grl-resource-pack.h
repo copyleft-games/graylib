@@ -32,7 +32,9 @@ G_DECLARE_FINAL_TYPE (GrlResourcePack, grl_resource_pack, GRL, RESOURCE_PACK, GO
  * @GRL_RESOURCE_PACK_ERROR_INVALID_FORMAT: Invalid rres file format
  * @GRL_RESOURCE_PACK_ERROR_NO_CENTRAL_DIR: No central directory in file
  * @GRL_RESOURCE_PACK_ERROR_RESOURCE_NOT_FOUND: Resource ID not found
- * @GRL_RESOURCE_PACK_ERROR_CORRUPTED_DATA: Data CRC32 mismatch
+ * @GRL_RESOURCE_PACK_ERROR_CORRUPTED_DATA: Data CRC32 mismatch, or sizes in
+ *   the file that do not fit in what holds them
+ * @GRL_RESOURCE_PACK_ERROR_NOT_SUPPORTED: The resource is compressed or encrypted
  *
  * Error codes for #GrlResourcePack operations.
  */
@@ -42,7 +44,8 @@ typedef enum
     GRL_RESOURCE_PACK_ERROR_INVALID_FORMAT,
     GRL_RESOURCE_PACK_ERROR_NO_CENTRAL_DIR,
     GRL_RESOURCE_PACK_ERROR_RESOURCE_NOT_FOUND,
-    GRL_RESOURCE_PACK_ERROR_CORRUPTED_DATA
+    GRL_RESOURCE_PACK_ERROR_CORRUPTED_DATA,
+    GRL_RESOURCE_PACK_ERROR_NOT_SUPPORTED
 } GrlResourcePackError;
 
 GRL_AVAILABLE_IN_ALL
@@ -225,6 +228,26 @@ guint8 *                grl_resource_pack_load_raw              (GrlResourcePack
                                                                  GError         **error);
 
 /**
+ * grl_resource_pack_load_plain:
+ * @self: A #GrlResourcePack
+ * @resource_id: The resource ID
+ * @size: (out): Return location for data size
+ * @error: (nullable): Return location for error
+ *
+ * Loads the data of a resource that is neither compressed nor encrypted.
+ * Neither is undone here, so for one that is this fails with
+ * %GRL_RESOURCE_PACK_ERROR_NOT_SUPPORTED instead of returning bytes that
+ * look like the resource and are not.
+ *
+ * Returns: (transfer full) (array length=size) (nullable): The data bytes
+ */
+GRL_AVAILABLE_IN_ALL
+guint8 *                grl_resource_pack_load_plain            (GrlResourcePack *self,
+                                                                 guint32          resource_id,
+                                                                 gsize           *size,
+                                                                 GError         **error);
+
+/**
  * grl_resource_pack_load_raw_by_name:
  * @self: A #GrlResourcePack
  * @filename: The filename to load
@@ -250,7 +273,9 @@ guint8 *                grl_resource_pack_load_raw_by_name      (GrlResourcePack
  * @self: A #GrlResourcePack
  * @password: (nullable): The password for encrypted resources
  *
- * Sets the password for decrypting encrypted resources.
+ * Sets the password that rres code decrypting this pack's data uses.
+ * Nothing in graylib decrypts: grl_resource_pack_load_raw() returns the
+ * encrypted bytes with or without it.
  * The password is stored internally and used for subsequent load operations.
  */
 GRL_AVAILABLE_IN_ALL
