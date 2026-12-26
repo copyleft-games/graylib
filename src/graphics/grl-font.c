@@ -359,8 +359,8 @@ grl_font_new_from_resource (GrlResourcePack *pack,
     g_return_val_if_fail (font_size > 0, NULL);
     g_return_val_if_fail (error == NULL || *error == NULL, NULL);
 
-    /* Load raw data from resource pack */
-    data = grl_resource_pack_load_raw (pack, resource_id, &size, error);
+    /* Load the data from the resource pack; a decoder cannot read packed data */
+    data = grl_resource_pack_load_plain (pack, resource_id, &size, error);
     if (data == NULL)
         return NULL;
 
