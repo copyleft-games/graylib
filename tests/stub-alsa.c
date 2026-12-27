@@ -4,8 +4,9 @@
  *
  * SPDX-License-Identifier: AGPL-3.0-or-later
  *
- * A stand-in for libasound.so.2 with one playback device that stops
- * making progress, for test-audio-close.c.
+ * A stand-in for libasound.so.2 with a playback device that stops making
+ * progress, for test-audio-close.c, and with several outputs, for
+ * test-audio-output.c.
  *
  * It is built as a shared library whose soname is libasound.so.2.  Once
  * the test has loaded it, miniaudio's dlopen ("libasound.so.2") gets this
@@ -20,13 +21,16 @@
  *   stopped consuming).
  * - UNPLUGGED: accepts a number of writes, then its descriptor reports an
  *   error for ever without ever being writable (a removed card).
+ * - PLAYING: goes on for ever.
  *
  * The prototypes repeat <alsa/asoundlib.h> with plain types, so
  * alsa-lib-devel is not needed to build it.
  */
 
+#include <errno.h>
 #include <poll.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 #include <glib.h>
 #include "stub-alsa.h"
@@ -45,6 +49,9 @@ static struct
     gint     closes;          /* snd_pcm_close() calls (atomic) */
     gint     fds[2];          /* the pipe behind the poll descriptor */
     gulong   buffer_size;
+    gboolean open;
+    gchar    name[64];        /* the last one opened */
+    gfloat   last[2];         /* the last frame written, both sides */
 } stub;
 
 /* ---- control, called by the test ---------------------------------------- */
@@ -75,6 +82,25 @@ stub_alsa_get_closes (void)
     return g_atomic_int_get (&stub.closes);
 }
 
+const gchar *
+stub_alsa_get_name (void)
+{
+    return stub.name;
+}
+
+void
+stub_alsa_get_heard (gfloat *last)
+{
+    /* wait for the write after this call */
+    const gint before = stub_alsa_get_writes ();
+    guint      i;
+
+    for (i = 0; i < 5000 && stub_alsa_get_writes () - before < 20; i++)
+        g_usleep (1000);
+    last[0] = stub.last[0];
+    last[1] = stub.last[1];
+}
+
 /* ---- the device --------------------------------------------------------- */
 
 int
@@ -83,9 +109,17 @@ snd_pcm_open (void       **pcm,
               int          stream,
               int          mode)
 {
-    (void)name;
     (void)stream;
     (void)mode;
+
+    /* like a card: one at a time.  miniaudio opens the output again to ask
+     * what it can do, and does without when that fails. */
+    if (stub.open)
+        return -EBUSY;
+    /* a card that nobody knows does not open */
+    if (strcmp (name, "default") != 0 && strncmp (name, "stub_", 5) != 0)
+        return -1;
+    g_strlcpy (stub.name, name, sizeof stub.name);
 
     /*
      * The descriptor is the read end of a pipe.  A byte in it makes it
@@ -101,6 +135,7 @@ snd_pcm_open (void       **pcm,
 
     g_atomic_int_set (&stub.writes, 0);
     g_atomic_int_inc (&stub.opens);
+    stub.open = TRUE;
     *pcm = &stub;
     return 0;
 }
@@ -110,6 +145,7 @@ snd_pcm_close (void *pcm)
 {
     (void)pcm;
 
+    stub.open = FALSE;
     close (stub.fds[0]);
     if (!(stub.behaviour == STUB_ALSA_UNPLUGGED &&
           g_atomic_int_get (&stub.writes) >= stub.writes_allowed))
@@ -126,7 +162,11 @@ snd_pcm_writei (void       *pcm,
     gchar byte;
 
     (void)pcm;
-    (void)buffer;
+    if (size > 0)
+        memcpy (stub.last, (const gfloat *)buffer + 2 * (size - 1), sizeof stub.last);
+    /* one that never stops would else take data as fast as it comes */
+    if (stub.behaviour == STUB_ALSA_PLAYING)
+        g_usleep (1000);
 
     /* the last accepted write: from here on it makes no progress */
     if (g_atomic_int_add (&stub.writes, 1) + 1 == stub.writes_allowed)
@@ -300,7 +340,8 @@ snd_pcm_hw_params_set_rate_near (void         *pcm,
     (void)pcm;
     (void)params;
     (void)dir;
-    (void)rate;
+    /* each has one rate of its own */
+    *rate = strcmp (stub.name, "stub_second") == 0 ? 48000 : 44100;
     return 0;
 }
 
@@ -406,14 +447,55 @@ snd_pcm_get_chmap (void *pcm)
 }
 
 /* no list of devices: miniaudio then names the device itself */
+/* Two outputs besides the default, as cards with a sound server have them. */
+static const gchar *const outputs[][2] = {
+    { "default", "Default output" },
+    { "stub_first", "First output\nits second line" },
+    { "stub_second", "Second output" }
+};
+
 int
 snd_device_name_hint (int          card,
                       const char  *iface,
                       void      ***hints)
 {
+    guint i;
+
     (void)card;
     (void)iface;
-    (void)hints;
+    *hints = calloc (G_N_ELEMENTS (outputs) + 1, sizeof (void *));
+    if (*hints == NULL)
+        return -1;
+    for (i = 0; i < G_N_ELEMENTS (outputs); i++)
+        (*hints)[i] = (void *)outputs[i];
+    return 0;
+}
+
+/* the caller frees it with free() */
+char *
+snd_device_name_get_hint (const void *hint,
+                          const char *id)
+{
+    const gchar *const *output = hint;
+
+    if (strcmp (id, "NAME") == 0)
+        return strdup (output[0]);
+    if (strcmp (id, "DESC") == 0)
+        return strdup (output[1]);
+    return strdup ("Output");
+}
+
+int
+snd_device_name_free_hint (void **hints)
+{
+    free (hints);
+    return 0;
+}
+
+int
+snd_card_get_index (const char *name)
+{
+    (void)name;
     return -1;
 }
 

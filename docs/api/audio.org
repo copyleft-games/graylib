@@ -89,6 +89,39 @@ if (grl_audio_backend_parse (user_setting, &backend))
 
 Tests: =tests/test-audio-backend.c= (=/audio-backend/parse=, =preference=, =none= headless; =/audio-backend/init-stress= opens and closes the device 12 times through the default order when an audio server is reachable).
 
+*** Outputs
+:PROPERTIES:
+:CUSTOM_ID: outputs
+:END:
+raylib opens the default output of the system and offers no other.  graylib lists what there is and opens the one that is chosen by name, for a settings menu:
+
+#+begin_src C
+g_auto(GStrv) names = grl_audio_device_list_outputs ();
+guint i;
+
+for (i = 0; names[i] != NULL; i++)
+    g_print ("%s\n", names[i]);
+
+if (!grl_audio_device_set_output ("WH-1000XM4"))
+    g_print ("not there: the default plays\n");
+#+end_src
+
+- *An open device moves.*  =grl_audio_device_set_output()= closes it and opens the other one.  Sounds, music and streams stay loaded and go on after a gap of some tenths of a second.  The mix keeps the sample rate of the first output that was opened, because everything loaded was converted to it; miniaudio converts for the new one.
+- *An output that is missing* is no error: the default plays, a message says so, and the name is kept for the next time the device opens.
+- *Which names.*  Through PulseAudio, or PipeWire's server of the same protocol, they are the names of the system's sound settings.  ALSA knows cards, and of a sound server only the server itself.  So with =GRL_AUDIO_BACKEND_AUTO= the list comes from PulseAudio where it runs, and a chosen output is opened through it; the default is opened through ALSA as before.  When two outputs have one name, the first is meant.
+- =grl_audio_device_get_output()= names what plays now, =NULL= while the device is closed.
+- With a system raylib (=RAYLIB_SHARED=1=) the list is empty and the default plays.
+
+How: graylib compiles =raudio.c= from a corrected copy ([[file:../guides/building.org::#raylib-audio-correction][Building]]).  The same copy of miniaudio no longer crashes when PulseAudio answers a lookup with nothing (see [[#backends][Backends]]): the device does not open then, and the next choice is tried.
+
+Tests: =tests/test-audio-output.c=, on the stand-in for ALSA.
+
+*** Mono
+:PROPERTIES:
+:CUSTOM_ID: mono
+:END:
+=grl_audio_device_set_mono (TRUE)= gives both sides the mean of the two, for who hears with one ear.  It is a processor of the whole mix, so it holds for sounds, music and streams alike, and it stays when the device is opened again.
+
 *** Closing a device that is stuck
 :PROPERTIES:
 :CUSTOM_ID: closing-a-stuck-device

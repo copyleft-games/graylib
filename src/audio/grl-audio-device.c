@@ -14,6 +14,10 @@
 #include <raylib.h>
 #include <string.h>
 
+#ifndef GRL_HAS_OUTPUTS
+#define GRL_HAS_OUTPUTS (0)   /* built with another raylib: grl-audio-sdk-capabilities.h */
+#endif
+
 /**
  * SECTION:grl-audio-device
  * @title: GrlAudioDevice
@@ -321,12 +325,192 @@ device_open_without_pulse (void)
 }
 #endif
 
+/* ==========================================================================
+ * Outputs
+ *
+ * raylib's InitAudioDevice() opens the default one.  graylib builds its
+ * raudio.c with a choice (tools/raylib-audio-output.awk); a system raylib has
+ * none, and then every output is the default.
+ * ========================================================================== */
+
+static gchar *wanted_output = NULL;
+static gboolean wants_mono = FALSE;
+static gboolean mixes_mono = FALSE;
+
+#if GRL_HAS_OUTPUTS
+
+/* tools/raylib-audio-output.inc */
+void grl_raudio_set_output (const char *name);
+int grl_raudio_get_output (char *name, int size);
+int grl_raudio_is_wanted (void);
+void grl_raudio_list_outputs (void (*each) (const char *name, void *data), void *data);
+
+static void
+add_output (const char *name,
+            void       *data)
+{
+    GPtrArray *names = data;
+
+    if (*name != '\0')
+        g_ptr_array_add (names, g_utf8_make_valid (name, -1));
+}
+
+/* the outputs of miniaudio's first backend that works, or of the first that is
+ * not PulseAudio */
+static gchar **
+list_outputs (gboolean pulse)
+{
+    g_autoptr(GPtrArray) names = NULL;
+    g_autofree gchar    *saved = g_strdup (g_getenv ("PULSE_SERVER"));
+
+    names = g_ptr_array_new ();
+    if (!pulse)
+        g_setenv ("PULSE_SERVER", NO_PULSE_SERVER, TRUE);
+    grl_raudio_list_outputs (add_output, names);
+    if (!pulse && saved != NULL)
+        g_setenv ("PULSE_SERVER", saved, TRUE);
+    else if (!pulse)
+        g_unsetenv ("PULSE_SERVER");
+    g_ptr_array_add (names, NULL);
+    return (gchar **)g_ptr_array_free (g_steal_pointer (&names), FALSE);
+}
+
+/* opens the output that is wanted; FALSE, and the device closed, when that does
+ * not work */
+static gboolean
+device_open_wanted (GrlAudioBackend backend)
+{
+    gboolean pulse;
+
+    if (wanted_output == NULL)
+        return FALSE;
+#ifndef GRL_AUDIO_HAS_PULSE_CHOICE
+    backend = GRL_AUDIO_BACKEND_PULSEAUDIO;   /* the only order there is */
+#endif
+    for (pulse = TRUE; ; pulse = FALSE)
+    {
+        const gboolean     may = pulse ? backend != GRL_AUDIO_BACKEND_ALSA : backend != GRL_AUDIO_BACKEND_PULSEAUDIO;
+        g_auto(GStrv)      names = may ? list_outputs (pulse) : NULL;
+
+        if (names != NULL && g_strv_contains ((const gchar * const *)names, wanted_output))
+        {
+            grl_raudio_set_output (wanted_output);
+#ifdef GRL_AUDIO_HAS_PULSE_CHOICE
+            if (!pulse)
+                (void)device_open_without_pulse ();
+            else
+#endif
+                InitAudioDevice ();
+            grl_raudio_set_output (NULL);
+            if (device_ready () && grl_raudio_is_wanted ())
+                return TRUE;
+            if (device_ready ())
+                CloseAudioDevice ();
+        }
+        if (!pulse)
+            break;
+    }
+    g_message ("graylib: there is no audio output '%s', or it does not open; using the default", wanted_output);
+    return FALSE;
+}
+#endif
+
+/* raylib's processor of the whole mix, on the device's thread */
+static void
+mix_mono (void         *buffer,
+          unsigned int  frames)
+{
+    gfloat       *samples = buffer;
+    unsigned int  i;
+
+    for (i = 0; i < frames; i++)
+        samples[2 * i] = samples[2 * i + 1] = 0.5f * (samples[2 * i] + samples[2 * i + 1]);
+}
+
+/* takes raylib's lock, which there is only while the device is open; what is
+ * attached stays when it closes */
+static void
+apply_mono (void)
+{
+    if (wants_mono == mixes_mono || !device_ready ())
+        return;
+    if (wants_mono)
+        AttachAudioMixedProcessor (mix_mono);
+    else
+        DetachAudioMixedProcessor (mix_mono);
+    mixes_mono = wants_mono;
+}
+
+gchar **
+grl_audio_device_list_outputs (void)
+{
+#if GRL_HAS_OUTPUTS
+    const GrlAudioBackend backend = grl_audio_device_get_preferred_backend ();
+
+    if (backend != GRL_AUDIO_BACKEND_NONE)
+        return list_outputs (backend != GRL_AUDIO_BACKEND_ALSA);
+#endif
+    return g_new0 (gchar *, 1);
+}
+
+gboolean
+grl_audio_device_set_output (const gchar *name)
+{
+    if (name != NULL && *name == '\0')
+        name = NULL;
+    if (g_strcmp0 (name, wanted_output) != 0)
+    {
+        g_free (wanted_output);
+        wanted_output = g_strdup (name);
+        if (default_audio_device != NULL && grl_audio_device_is_ready (default_audio_device))
+        {
+            grl_audio_device_close (default_audio_device);
+            (void)grl_audio_device_init_audio (default_audio_device);
+        }
+    }
+#if GRL_HAS_OUTPUTS
+    return name == NULL || !device_ready () || grl_raudio_is_wanted ();
+#else
+    return name == NULL || !device_ready ();
+#endif
+}
+
+gchar *
+grl_audio_device_get_output (void)
+{
+#if GRL_HAS_OUTPUTS
+    char name[256] = "";
+
+    if (device_ready () && grl_raudio_get_output (name, (int)sizeof name))
+        return g_utf8_make_valid (name, -1);
+#endif
+    return NULL;
+}
+
+void
+grl_audio_device_set_mono (gboolean mono)
+{
+    wants_mono = mono ? TRUE : FALSE;
+    apply_mono ();
+}
+
+gboolean
+grl_audio_device_get_mono (void)
+{
+    return wants_mono;
+}
+
 /* opens raylib's device through @backend; whether it is ready */
 static gboolean
 device_open (GrlAudioBackend backend)
 {
     if (backend == GRL_AUDIO_BACKEND_NONE)
         return FALSE;
+
+#if GRL_HAS_OUTPUTS
+    if (device_open_wanted (backend))
+        return TRUE;
+#endif
 
 #ifdef GRL_AUDIO_HAS_PULSE_CHOICE
     if (backend == GRL_AUDIO_BACKEND_AUTO || backend == GRL_AUDIO_BACKEND_ALSA)
@@ -398,6 +582,7 @@ grl_audio_device_init_audio (GrlAudioDevice *self)
     {
         priv->is_initialized = TRUE;
         SetMasterVolume (priv->master_volume);
+        apply_mono ();
         grl_audio_queue_start ();
         g_object_notify_by_pspec (G_OBJECT (self), properties[PROP_IS_READY]);
         return TRUE;

@@ -229,12 +229,12 @@ audio-sdk-capability-force:
 
 $(BUILDDIR)/grl-audio-sdk-capabilities.h: audio-sdk-capability-force
 	@$(MKDIR_P) $(dir $@)
-	@printf '#define GRL_SDK_WAV_EXTRA_FREE (%s)\n' '$(GRL_SDK_WAV_EXTRA_FREE)' > $@.tmp
+	@printf '#define GRL_SDK_WAV_EXTRA_FREE (%s)\n#define GRL_HAS_OUTPUTS (%s)\n' '$(GRL_SDK_WAV_EXTRA_FREE)' '$(if $(filter 0,$(RAYLIB_SHARED)),1,0)' > $@.tmp
 	@cmp -s $@.tmp $@ || mv $@.tmp $@
 	@$(RM) $@.tmp
 
-$(OBJDIR)/src/audio/grl-music.o: $(BUILDDIR)/grl-audio-sdk-capabilities.h
-$(OBJDIR)/src/audio/grl-music.o: LIB_CFLAGS += -include $(BUILDDIR)/grl-audio-sdk-capabilities.h
+$(OBJDIR)/src/audio/grl-music.o $(OBJDIR)/src/audio/grl-audio-device.o: $(BUILDDIR)/grl-audio-sdk-capabilities.h
+$(OBJDIR)/src/audio/grl-music.o $(OBJDIR)/src/audio/grl-audio-device.o: LIB_CFLAGS += -include $(BUILDDIR)/grl-audio-sdk-capabilities.h
 
 # =============================================================================
 # Build Platform Tracking
@@ -319,7 +319,7 @@ else
 _RAYLIB_MAKE_FLAGS = PLATFORM=$(RAYLIB_PLATFORM) RAYLIB_LIBTYPE=STATIC $(RAYLIB_GLFW_FLAGS) $(RAYLIB_OPT_FLAGS)
 endif
 
-# raudio.o with the correction of rules.mk (RAYLIB_AUDIO_FIX), put where
+# raudio.o with the corrections of rules.mk (RAYLIB_AUDIO_FIXES), put where
 # raylib's own make finds it up to date and adds it to the archive.  A
 # quoted #include looks beside the including file first, so raudio.c is
 # copied next to the corrected external/miniaudio.h; everything else comes
@@ -328,8 +328,10 @@ endif
 raylib-audio:
 	$(RMDIR) $(RAYLIB_AUDIO_DIR)
 	$(MKDIR_P) $(RAYLIB_AUDIO_DIR)/external
-	cp $(RAYLIB_SRC)/raudio.c $(RAYLIB_SRC)/raylib.h $(RAYLIB_AUDIO_DIR)/
-	awk -f $(RAYLIB_AUDIO_FIX) $(RAYLIB_SRC)/external/miniaudio.h > $(RAYLIB_AUDIO_DIR)/external/miniaudio.h
+	cp $(RAYLIB_SRC)/raylib.h $(RAYLIB_AUDIO_TOOLS)/raylib-audio-output.inc $(RAYLIB_AUDIO_DIR)/
+	awk -f $(RAYLIB_AUDIO_TOOLS)/raylib-audio-output.awk $(RAYLIB_SRC)/raudio.c > $(RAYLIB_AUDIO_DIR)/raudio.c
+	awk -f $(RAYLIB_AUDIO_TOOLS)/raylib-audio-wakeup.awk $(RAYLIB_SRC)/external/miniaudio.h > $(RAYLIB_AUDIO_DIR)/external/wakes.h
+	awk -f $(RAYLIB_AUDIO_TOOLS)/raylib-audio-pulse.awk $(RAYLIB_AUDIO_DIR)/external/wakes.h > $(RAYLIB_AUDIO_DIR)/external/miniaudio.h
 	cd $(RAYLIB_AUDIO_DIR) && $(MAKE) -f $(abspath $(RAYLIB_BUILD_DIR))/Makefile $(_RAYLIB_MAKE_FLAGS) \
 		EXTRA_INCLUDE_PATHS=-I$(abspath $(RAYLIB_BUILD_DIR)) raudio.o
 	cp $(RAYLIB_AUDIO_DIR)/raudio.o $(RAYLIB_BUILD_DIR)/raudio.o

@@ -45,10 +45,11 @@ make help           # Show all targets
 - `ASAN=1` - Enable AddressSanitizer (requires DEBUG=1)
 - `UBSAN=1` - Enable UndefinedBehaviorSanitizer (requires DEBUG=1)
 
-**raylib's sources are never changed in the submodule.** The one correction, `raudio.o`'s miniaudio
-waking its thread on close, is made on a copy at build time (`tools/raylib-audio-wakeup.awk`,
-`make raylib-audio`; `docs/guides/building.org`, "The correction to raylib's audio"). It fails the
-build once an updated raylib no longer needs it.
+**raylib's sources are never changed in the submodule.** The corrections to `raudio.o`
+(waking the device thread on close, PulseAudio lookups that find nothing, opening a chosen output)
+are made on a copy at build time (`tools/raylib-audio-*.awk`, `make raylib-audio`;
+`docs/guides/building.org`, "The corrections to raylib's audio"). Each fails the build when an
+updated raylib is not as it expects.
 
 ## Versioning
 

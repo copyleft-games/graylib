@@ -183,6 +183,77 @@ GRL_AVAILABLE_IN_ALL
 GrlAudioBackend     grl_audio_device_get_preferred_backend (void);
 
 /**
+ * grl_audio_device_list_outputs:
+ *
+ * Asks the system for the outputs there are now: speakers, headphones, a
+ * television.  This is done through the backend that would open the device
+ * (grl_audio_device_get_preferred_backend()); with %GRL_AUDIO_BACKEND_AUTO that
+ * is PulseAudio where it runs, also PipeWire's, since ALSA does not know the
+ * outputs behind a sound server.  It takes some milliseconds, more when the
+ * server is slow: not for every frame.
+ *
+ * Returns: (transfer full) (array zero-terminated=1): their names, as a player
+ *   knows them; empty with no output, no audio, or a system raylib
+ *
+ * Since: 0.41
+ */
+GRL_AVAILABLE_IN_ALL
+gchar **            grl_audio_device_list_outputs      (void);
+
+/**
+ * grl_audio_device_set_output:
+ * @name: (nullable): one of grl_audio_device_list_outputs(), or %NULL for
+ *   the default output of the system
+ *
+ * Chooses where the sound comes out.  An open device is closed and opened
+ * again: sounds, music and streams stay as they are and go on after a gap of some
+ * tenths of a second.  Otherwise it counts when the device is opened.
+ *
+ * When there is no output of that name, or it does not open, the default is
+ * used, and @name is kept: it counts the next time the device opens.  With a
+ * chosen output, %GRL_AUDIO_BACKEND_AUTO tries PulseAudio before ALSA.
+ *
+ * Returns: %FALSE when the device is open now and plays somewhere else
+ *
+ * Since: 0.41
+ */
+GRL_AVAILABLE_IN_ALL
+gboolean            grl_audio_device_set_output        (const gchar        *name);
+
+/**
+ * grl_audio_device_get_output:
+ *
+ * Returns: (transfer full) (nullable): the name of the output that plays now, or
+ *   %NULL when the device is closed or with a system raylib
+ *
+ * Since: 0.41
+ */
+GRL_AVAILABLE_IN_ALL
+gchar *             grl_audio_device_get_output        (void);
+
+/**
+ * grl_audio_device_set_mono:
+ * @mono: whether both sides play the same
+ *
+ * Makes everything the device plays mono, for who hears with one ear: the mean of
+ * both sides goes to both.  It counts at once, or when the device is opened.
+ *
+ * Since: 0.41
+ */
+GRL_AVAILABLE_IN_ALL
+void                grl_audio_device_set_mono          (gboolean            mono);
+
+/**
+ * grl_audio_device_get_mono:
+ *
+ * Returns: whether both sides play the same
+ *
+ * Since: 0.41
+ */
+GRL_AVAILABLE_IN_ALL
+gboolean            grl_audio_device_get_mono          (void);
+
+/**
  * grl_audio_backend_parse:
  * @name: (nullable): a backend name
  * @backend: (out): return location for the backend

@@ -150,15 +150,18 @@ _RAYLIB_CONFIG_DIGEST := $(shell printf '%s\n' '$(RAYLIB_CONFIG_FLAGS)' '$(RAYLI
 RAYLIB_PLATFORM_TAG := $(RAYLIB_PLATFORM_TAG)+cfg$(_RAYLIB_CONFIG_DIGEST)
 endif
 
-# The one correction graylib makes to raylib's sources: miniaudio joins its
-# device thread on close without waking it, which never ends when the sound
-# device is stuck (tools/raylib-audio-wakeup.awk says how and why; still so
-# in miniaudio 0.11.26).  The submodule is not changed: `make raylib`
+# The corrections graylib makes to raylib's sources, all of them in raudio.o:
+# miniaudio joins its device thread on close without waking it, which never
+# ends when the sound device is stuck (raylib-audio-wakeup.awk; still so in
+# miniaudio 0.11.26); it reads through NULL when PulseAudio finds no output
+# (raylib-audio-pulse.awk); and raylib can only open the default output
+# (raylib-audio-output.awk).  The submodule is not changed: `make raylib`
 # compiles raudio.o from a corrected copy in this directory.  The digest
-# rebuilds raylib when the correction changes.
-RAYLIB_AUDIO_FIX := $(GRAYLIB_ROOT)/tools/raylib-audio-wakeup.awk
+# rebuilds raylib when a correction changes.
+RAYLIB_AUDIO_TOOLS := $(GRAYLIB_ROOT)/tools
+RAYLIB_AUDIO_FIXES := $(addprefix $(RAYLIB_AUDIO_TOOLS)/raylib-audio-,wakeup.awk pulse.awk output.awk output.inc)
 RAYLIB_AUDIO_DIR = $(BUILDDIR)/raylib-audio
-RAYLIB_PLATFORM_TAG := $(RAYLIB_PLATFORM_TAG)+audio$(shell sha256sum "$(RAYLIB_AUDIO_FIX)" | cut -c1-12)
+RAYLIB_PLATFORM_TAG := $(RAYLIB_PLATFORM_TAG)+audio$(shell cat $(foreach fix,$(RAYLIB_AUDIO_FIXES),"$(fix)") | sha256sum | cut -c1-12)
 
 # =============================================================================
 # Platform-Specific System Libraries

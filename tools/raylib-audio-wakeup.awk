@@ -20,7 +20,7 @@
 # The awk program fails, and with it the build, unless it finds the one
 # join it is meant for, or when that function already wakes the thread:
 # after an update of raylib that fixes this, remove the correction
-# (Makefile, RAYLIB_AUDIO_FIX) instead of adjusting it.
+# (rules.mk, RAYLIB_AUDIO_FIXES) instead of adjusting it.
 
 /^MA_API void ma_device_uninit\(ma_device\* pDevice\)/ { inside = 1 }
 
