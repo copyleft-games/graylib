@@ -73,6 +73,7 @@ TEST_SOURCES := \
 	test-texture-mipmaps.c \
 	test-fast2d.c \
 	test-window-adopt.c \
+	test-window-offscreen.c \
 	test-native-window.c
 TEST_SOURCES += test-audio-owned.c
 
@@ -98,6 +99,11 @@ $(TESTOUTDIR)/test-fast2d$(EXE_EXT): $(LIBOUTDIR)/$(LIB_STATIC)
 $(TESTOUTDIR)/test-window-adopt$(EXE_EXT): TEST_LDFLAGS := $(LIBOUTDIR)/$(LIB_STATIC) \
 	$(GLIB_LIBS) $(RAYLIB_LIBDIR)/libraylib.a $(PLATFORM_LIBS)
 $(TESTOUTDIR)/test-window-adopt$(EXE_EXT): $(LIBOUTDIR)/$(LIB_STATIC)
+
+# The same for the window that needs no window system
+$(TESTOUTDIR)/test-window-offscreen$(EXE_EXT): TEST_LDFLAGS := $(LIBOUTDIR)/$(LIB_STATIC) \
+	$(GLIB_LIBS) $(RAYLIB_LIBDIR)/libraylib.a $(PLATFORM_LIBS)
+$(TESTOUTDIR)/test-window-offscreen$(EXE_EXT): $(LIBOUTDIR)/$(LIB_STATIC)
 
 # The native window test reads raylib's own getters (hidden in the
 # shared library): link the static one.

@@ -145,6 +145,27 @@ gboolean focused = grl_window_is_focused (window);
 gboolean resized = grl_window_is_resized (window);
 #+end_src
 
+*** Without a Window System
+:PROPERTIES:
+:CUSTOM_ID: window-offscreen
+:END:
+Programs that make pictures or films need no window. =grl_window_set_offscreen()= (0.46) makes the next one without a window system: nothing appears on the desktop, no display has to be there, and the graphics chip draws all the same.
+
+#+begin_src C
+GrlWindow        *window;
+GrlRenderTexture *canvas;
+
+if (!grl_window_set_offscreen (TRUE))
+    g_message ("not in this build: a hidden window has to do");
+window = grl_window_new (640, 360, "film");             /* the size does not matter */
+canvas = grl_render_texture_new (1920, 1080);           /* draw into this one */
+#+end_src
+
+- =GRL_WINDOW_OFFSCREEN=1= in the environment does the same for a program that says nothing about it.
+- It works on Linux, by EGL (=EGL_MESA_platform_surfaceless=), and needs to read =/dev/dri/renderD*=. Without that Mesa draws with the processor.
+- There are no keys, mouse or gamepad, and the window itself shows nothing.
+- raylib leaves this part of GLFW out; =tools/raylib-window-offscreen.awk= puts it back when raylib is compiled. The submodule is not changed.
+
 *** Window Configuration
 :PROPERTIES:
 :CUSTOM_ID: window-configuration

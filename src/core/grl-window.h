@@ -161,6 +161,12 @@ GRL_AVAILABLE_IN_ALL
 void                grl_window_set_config_flags (GrlConfigFlags      flags);
 
 GRL_AVAILABLE_IN_ALL
+gboolean            grl_window_set_offscreen    (gboolean            offscreen);
+
+GRL_AVAILABLE_IN_ALL
+gboolean            grl_window_get_offscreen    (void);
+
+GRL_AVAILABLE_IN_ALL
 void                grl_window_toggle_fullscreen (GrlWindow         *self);
 
 GRL_AVAILABLE_IN_ALL

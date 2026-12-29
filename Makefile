@@ -336,11 +336,30 @@ raylib-audio:
 		EXTRA_INCLUDE_PATHS=-I$(abspath $(RAYLIB_BUILD_DIR)) raudio.o
 	cp $(RAYLIB_AUDIO_DIR)/raudio.o $(RAYLIB_BUILD_DIR)/raudio.o
 
+# rglfw.o with the correction of rules.mk (RAYLIB_WINDOW_FIX), the same way.
+# null_window.c lies beside the corrected rglfw.c, whose #include finds it
+# there first; its own headers come from GLFW's directory.  raylib's Makefile
+# writes Wayland's headers when it is read, into RAYLIB_SRC_PATH and from
+# external/ below the current directory: both are given to it here.
+.PHONY: raylib-window
+raylib-window:
+	$(RMDIR) $(RAYLIB_WINDOW_DIR)
+	$(MKDIR_P) $(RAYLIB_WINDOW_DIR)
+	awk -f $(RAYLIB_WINDOW_FIX) $(RAYLIB_SRC)/rglfw.c > $(RAYLIB_WINDOW_DIR)/rglfw.c
+	awk -f $(RAYLIB_WINDOW_FIX) $(RAYLIB_SRC)/external/glfw/src/null_window.c > $(RAYLIB_WINDOW_DIR)/null_window.c
+	ln -s $(abspath $(RAYLIB_SRC))/external $(RAYLIB_WINDOW_DIR)/external
+	cd $(RAYLIB_WINDOW_DIR) && $(MAKE) -f $(abspath $(RAYLIB_BUILD_DIR))/Makefile $(_RAYLIB_MAKE_FLAGS) \
+		EXTRA_INCLUDE_PATHS="-I$(abspath $(RAYLIB_BUILD_DIR)) -I$(abspath $(RAYLIB_BUILD_DIR))/external/glfw/src" RAYLIB_SRC_PATH=. rglfw.o
+	cp $(RAYLIB_WINDOW_DIR)/rglfw.o $(RAYLIB_BUILD_DIR)/rglfw.o
+
 # Build raylib from source (flags, -fPIC included: RAYLIB_OPT_FLAGS in rules.mk).
 raylib:
 ifeq ($(RAYLIB_SHARED),0)
 	$(call print_status,"Building raylib...")
 	$(MAKE) WINDOWS=$(WINDOWS) CROSS=$(CROSS) raylib-audio
+ifeq ($(GRAYLIB_OFFSCREEN),1)
+	$(MAKE) raylib-window
+endif
 	cd $(RAYLIB_BUILD_DIR) && $(MAKE) $(_RAYLIB_MAKE_FLAGS)
 	@$(MKDIR_P) $(BUILDDIR)
 	@echo "$(RAYLIB_PLATFORM_TAG)" > $(RAYLIB_PLATFORM_MARKER)

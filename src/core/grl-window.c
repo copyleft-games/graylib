@@ -331,6 +331,48 @@ grl_window_set_property (GObject      *object,
    glfwTerminate(), so the next window initializes GLFW again. */
 #ifndef GRL_PLATFORM_ANDROID
 static gboolean grl_window_saw_glfw = FALSE;
+
+/* What grl_window_set_offscreen() said, or that it said nothing: then
+   GRL_WINDOW_OFFSCREEN of the environment decides */
+typedef enum
+{
+    GRL_OFFSCREEN_ASK_ENVIRONMENT,
+    GRL_OFFSCREEN_NO,
+    GRL_OFFSCREEN_YES
+} GrlOffscreenChoice;
+
+static GrlOffscreenChoice grl_window_offscreen = GRL_OFFSCREEN_ASK_ENVIRONMENT;
+
+#ifndef GRL_PLATFORM_ANDROID
+#define GRL_GLFW_PLATFORM      (0x00050003)     /* GLFW_PLATFORM */
+#define GRL_GLFW_ANY_PLATFORM  (0x00060000)     /* GLFW_ANY_PLATFORM */
+#define GRL_GLFW_PLATFORM_NULL (0x00060005)     /* GLFW_PLATFORM_NULL */
+
+/*
+ * hint_offscreen:
+ *
+ * Tells GLFW, before it is initialized, to work without a window system, and
+ * takes that back again.  A platform somebody else asked for (a test that
+ * wants X11) stays as it is as long as nobody asks for this one.
+ */
+static void
+hint_offscreen (void)
+{
+    extern void glfwInitHint (int hint, int value);
+    static gboolean hinted = FALSE;
+
+    if (grl_window_get_offscreen ())
+    {
+        glfwInitHint (GRL_GLFW_PLATFORM, GRL_GLFW_PLATFORM_NULL);
+        hinted = TRUE;
+    }
+    else if (hinted)
+    {
+        glfwInitHint (GRL_GLFW_PLATFORM, GRL_GLFW_ANY_PLATFORM);
+        hinted = FALSE;
+    }
+}
+#endif
 #endif
 
 static void
@@ -387,6 +429,7 @@ grl_window_constructed (GObject *object)
             old_gtk = g_log_set_fatal_mask ("Gtk", (GLogLevelFlags) G_LOG_LEVEL_ERROR);
         }
 
+        hint_offscreen ();
         if (!glfwInit ())
         {
             if (grl_window_saw_glfw)
@@ -1083,6 +1126,55 @@ void
 grl_window_set_config_flags (GrlConfigFlags flags)
 {
     SetConfigFlags ((unsigned int)flags);
+}
+
+/**
+ * grl_window_set_offscreen:
+ * @offscreen: %TRUE for no window system
+ *
+ * Says that the next window is made without a window system: nothing appears
+ * on any screen, no display is needed (`DISPLAY` and `WAYLAND_DISPLAY` may be
+ * unset), and the graphics chip draws all the same.  It is for programs that
+ * make pictures and films.  Draw into a #GrlRenderTexture: the window has no
+ * picture of its own that could be looked at, and no keys, mouse or gamepad.
+ *
+ * Without a call to this the environment decides: `GRL_WINDOW_OFFSCREEN=1`
+ * makes any program draw so.  A window that is open stays as it is.
+ *
+ * It is there on Linux with EGL and graylib's own raylib.
+ *
+ * Returns: %FALSE if @offscreen is %TRUE and this build cannot do it; nothing
+ *   is changed then
+ *
+ * Since: 0.46
+ */
+gboolean
+grl_window_set_offscreen (gboolean offscreen)
+{
+#ifndef GRL_HAVE_OFFSCREEN
+    if (offscreen)
+        return FALSE;
+#endif
+    grl_window_offscreen = offscreen ? GRL_OFFSCREEN_YES : GRL_OFFSCREEN_NO;
+    return TRUE;
+}
+
+/**
+ * grl_window_get_offscreen:
+ *
+ * Returns: whether the next window is made without a window system, by
+ *   grl_window_set_offscreen() or by `GRL_WINDOW_OFFSCREEN=1`
+ *
+ * Since: 0.46
+ */
+gboolean
+grl_window_get_offscreen (void)
+{
+#ifdef GRL_HAVE_OFFSCREEN
+    if (grl_window_offscreen == GRL_OFFSCREEN_ASK_ENVIRONMENT)
+        return g_strcmp0 (g_getenv ("GRL_WINDOW_OFFSCREEN"), "1") == 0;
+#endif
+    return grl_window_offscreen == GRL_OFFSCREEN_YES;
 }
 
 /**

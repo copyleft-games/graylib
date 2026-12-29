@@ -163,6 +163,18 @@ RAYLIB_AUDIO_FIXES := $(addprefix $(RAYLIB_AUDIO_TOOLS)/raylib-audio-,wakeup.awk
 RAYLIB_AUDIO_DIR = $(BUILDDIR)/raylib-audio
 RAYLIB_PLATFORM_TAG := $(RAYLIB_PLATFORM_TAG)+audio$(shell cat $(foreach fix,$(RAYLIB_AUDIO_FIXES),"$(fix)") | sha256sum | cut -c1-12)
 
+# And one in rglfw.o, on Linux only: GLFW's platform without a window system,
+# for grl_window_set_offscreen() (raylib-window-offscreen.awk).
+GRAYLIB_OFFSCREEN := 0
+ifeq ($(TARGET_PLATFORM),linux)
+ifeq ($(RAYLIB_SHARED),0)
+GRAYLIB_OFFSCREEN := 1
+RAYLIB_WINDOW_FIX := $(RAYLIB_AUDIO_TOOLS)/raylib-window-offscreen.awk
+RAYLIB_WINDOW_DIR = $(BUILDDIR)/raylib-window
+RAYLIB_PLATFORM_TAG := $(RAYLIB_PLATFORM_TAG)+window$(shell sha256sum < "$(RAYLIB_WINDOW_FIX)" | cut -c1-12)
+endif
+endif
+
 # =============================================================================
 # Platform-Specific System Libraries
 # =============================================================================
@@ -202,6 +214,10 @@ endif
 # libregnum's android-arm64 profile makes; decided 2026-11-24.)
 ifeq ($(RAYLIB_PLATFORM),PLATFORM_ANDROID)
     GRAYLIB_PLATFORM_CFLAGS := -DGRL_PLATFORM_ANDROID=1 -Wno-typedef-redefinition
+endif
+# Windows that need no window system (RAYLIB_WINDOW_FIX above)
+ifeq ($(GRAYLIB_OFFSCREEN),1)
+    GRAYLIB_PLATFORM_CFLAGS += -DGRL_HAVE_OFFSCREEN=1
 endif
 
 # Add platform libs to raylib when using embedded build
