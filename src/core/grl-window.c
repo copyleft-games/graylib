@@ -331,6 +331,7 @@ grl_window_set_property (GObject      *object,
    glfwTerminate(), so the next window initializes GLFW again. */
 #ifndef GRL_PLATFORM_ANDROID
 static gboolean grl_window_saw_glfw = FALSE;
+#endif
 
 /* What grl_window_set_offscreen() said, or that it said nothing: then
    GRL_WINDOW_OFFSCREEN of the environment decides */
@@ -372,7 +373,6 @@ hint_offscreen (void)
         hinted = FALSE;
     }
 }
-#endif
 #endif
 
 static void

@@ -164,9 +164,10 @@ RAYLIB_AUDIO_DIR = $(BUILDDIR)/raylib-audio
 RAYLIB_PLATFORM_TAG := $(RAYLIB_PLATFORM_TAG)+audio$(shell cat $(foreach fix,$(RAYLIB_AUDIO_FIXES),"$(fix)") | sha256sum | cut -c1-12)
 
 # And one in rglfw.o, on Linux only: GLFW's platform without a window system,
-# for grl_window_set_offscreen() (raylib-window-offscreen.awk).
+# for grl_window_set_offscreen() (raylib-window-offscreen.awk).  Android is a
+# Linux too and has no GLFW.
 GRAYLIB_OFFSCREEN := 0
-ifeq ($(TARGET_PLATFORM),linux)
+ifeq ($(TARGET_PLATFORM)-$(filter PLATFORM_ANDROID,$(RAYLIB_PLATFORM)),linux-)
 ifeq ($(RAYLIB_SHARED),0)
 GRAYLIB_OFFSCREEN := 1
 RAYLIB_WINDOW_FIX := $(RAYLIB_AUDIO_TOOLS)/raylib-window-offscreen.awk
