@@ -113,6 +113,29 @@ test_taken_back (void)
     g_test_assert_expected_messages ();
 }
 
+/* a least size is the least, not the most (GLFW's platform had the limits
+ * for the height crossed) */
+static void
+test_least_size (void)
+{
+    SKIP_WITHOUT_OFFSCREEN ();
+    g_assert_true (grl_window_set_offscreen (TRUE));
+    /* only a window that can change its size has limits */
+    SetConfigFlags (FLAG_WINDOW_RESIZABLE);
+    {
+        g_autoptr(GrlWindow) window = grl_window_new (640, 480, "offscreen");
+
+        /* the limits are applied when they are set: a window above the
+         * least stays, one below it grows */
+        grl_window_set_min_size (window, 320, 200);
+        g_assert_cmpint (GetScreenWidth (), ==, 640);
+        g_assert_cmpint (GetScreenHeight (), ==, 480);
+        grl_window_set_min_size (window, 700, 500);
+        g_assert_cmpint (GetScreenWidth (), ==, 700);
+        g_assert_cmpint (GetScreenHeight (), ==, 500);
+    }
+}
+
 int
 main (int   argc,
       char *argv[])
@@ -127,5 +150,6 @@ main (int   argc,
     g_test_add_func ("/window-offscreen/draws", test_draws);
     g_test_add_func ("/window-offscreen/environment", test_environment);
     g_test_add_func ("/window-offscreen/taken-back", test_taken_back);
+    g_test_add_func ("/window-offscreen/least-size", test_least_size);
     return g_test_run ();
 }

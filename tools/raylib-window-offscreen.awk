@@ -16,6 +16,10 @@
 # And the platform's native context is OSMesa, which Mesa no longer has: what
 # raylib asks for (the native one) is taken from EGL instead.
 #
+# And its limits for the height of a window are crossed (the least height is
+# applied as the most, and the other way round), so that a window with a least
+# height of 360 was never higher: they are put right.
+#
 # Nothing else changes: the platform is only used when it is asked for by name.
 # The program fails, and with it the build, unless it finds each place once.
 
@@ -48,6 +52,16 @@ window && /else if \(ctxconfig->source == GLFW_EGL_CONTEXT_API\)$/ {
 	egl++
 }
 
+window && /\*height = _glfw_min\(\*height, window->minheight\);/ {
+	sub(/_glfw_min/, "_glfw_max")
+	least++
+}
+
+window && /\*height = _glfw_max\(\*height, window->maxheight\);/ {
+	sub(/_glfw_max/, "_glfw_min")
+	most++
+}
+
 { print }
 
 inside && /^}/ {
@@ -57,7 +71,7 @@ inside && /^}/ {
 }
 
 END {
-	if (window ? (native != 1 || egl != 1) : (found != 1 || closed != 1)) {
+	if (window ? (native != 1 || egl != 1 || least != 1 || most != 1) : (found != 1 || closed != 1)) {
 		print "raylib-window-offscreen.awk: GLFW's Null platform is not as expected in " FILENAME \
 			"; see the comment in tools/raylib-window-offscreen.awk" > "/dev/stderr"
 		exit 1

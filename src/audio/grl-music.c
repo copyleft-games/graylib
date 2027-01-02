@@ -308,6 +308,14 @@ grl_music_dispose (GObject *object)
 
     if (self->processors != NULL)
     {
+        /* Stop the stream first, as GrlSound does: one that plays on
+         * without its processors is heard raw until it is unloaded (a
+         * send's dry part, a filter's input) */
+        if (self->is_loaded)
+        {
+            grl_audio_voice_push_state (&self->voice->parent, music_voice_stop, 0.0f, NULL, NULL, FALSE);
+            grl_audio_queue_flush ();
+        }
         grl_audio_processor_set_clear (self->processors, self->is_loaded ? &self->voice->music.stream : NULL, TRUE);
         g_clear_pointer (&self->processors, grl_audio_processor_set_free);
     }
